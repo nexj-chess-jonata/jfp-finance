@@ -26,6 +26,14 @@ class OperacaoRepositoryImpl(private val dao: OperacaoDao) : OperacaoRepository 
     override suspend fun listarTodas(): List<Operacao> = dao.listarTodas().map { it.paraDominio() }
 
     override suspend fun gravar(operacoes: List<Operacao>) = dao.gravar(operacoes.map { it.paraEntidade() })
+
+    // Uma única instrução: apaga tudo ou nada. Uma compra tem no máximo 120 parcelas (mais estornos),
+    // bem abaixo do limite de valores por consulta do SQLite.
+    override suspend fun excluir(ids: List<String>) {
+        if (ids.isNotEmpty()) dao.excluir(ids)
+    }
+
+    override suspend fun excluirTodas() = dao.excluirTodas()
 }
 
 class CategoriaRepositoryImpl(private val dao: CategoriaDao) : CategoriaRepository {

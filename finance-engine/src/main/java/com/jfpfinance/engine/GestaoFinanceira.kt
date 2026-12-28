@@ -64,6 +64,29 @@ class GestaoFinanceira(
             )
         )
 
+    /**
+     * Apaga um lançamento de vez, junto com o estorno dele (ou com o original, se este for um estorno).
+     * Devolve quantos registros saíram do livro.
+     */
+    suspend fun excluir(id: String): Int = apagar { todas -> Exclusoes.alvosDeUm(todas, id) }
+
+    /** Apaga uma compra parcelada (ou repetição mensal) inteira: todas as parcelas e seus estornos. */
+    suspend fun excluirGrupo(grupoId: String): Int = apagar { todas -> Exclusoes.alvosDoGrupo(todas, grupoId) }
+
+    /** Apaga todos os lançamentos. Contas, cartões e categorias continuam. */
+    suspend fun excluirTodos() {
+        trava.withLock { repositorio.excluirTodas() }
+    }
+
+    private suspend fun apagar(escolher: (List<Operacao>) -> List<String>): Int =
+        trava.withLock {
+            val todas = repositorio.listarTodas()
+            val ids = escolher(todas)
+            Exclusoes.conferirRestante(todas, ids.toSet())
+            repositorio.excluir(ids)
+            ids.size
+        }
+
     private suspend fun alterar(acao: (LivroFinanceiro) -> LivroFinanceiro) {
         trava.withLock {
             val antes = repositorio.listarTodas()

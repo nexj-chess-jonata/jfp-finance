@@ -7,6 +7,8 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.jfpfinance.core.Money
 import com.jfpfinance.core.model.Cartao
+import com.jfpfinance.core.model.Categoria
+import com.jfpfinance.core.model.TipoCategoria
 import com.jfpfinance.core.model.Operacao
 import com.jfpfinance.core.repository.CartaoRepository
 import com.jfpfinance.core.repository.CategoriaRepository
@@ -25,7 +27,7 @@ import kotlinx.coroutines.launch
 
 class MovimentacoesViewModel(
     contaRepository: ContaRepository,
-    categoriaRepository: CategoriaRepository,
+    private val categoriaRepository: CategoriaRepository,
     private val cartaoRepository: CartaoRepository,
     operacaoRepository: OperacaoRepository,
     pessoaRepository: PessoaRepository,
@@ -63,7 +65,8 @@ class MovimentacoesViewModel(
         erro.value = null
     }
 
-    fun lancar(novo: NovoLancamento) = executar {
+    fun lancar(pedido: NovoLancamento) = executar {
+        val novo = comFonteDeRenda(pedido)
         val operacao = novo.paraOperacao(gestao.novoId(), System.currentTimeMillis())
         when {
             novo.vezes <= 1 || novo.tipo == TipoLancamento.TRANSFERENCIA -> gestao.registrar(operacao)
@@ -71,6 +74,25 @@ class MovimentacoesViewModel(
             else -> gestao.registrarRepetindo(operacao, novo.vezes)
         }
     }
+
+    /** Cria a fonte de renda nova (se pedida) e devolve o lançamento apontando para ela. */
+    private suspend fun comFonteDeRenda(pedido: NovoLancamento): NovoLancamento {
+        val nome = pedido.novaCategoriaNome?.trim().orEmpty()
+        if (pedido.tipo != TipoLancamento.RECEITA || nome.isEmpty()) return pedido.copy(novaCategoriaNome = null)
+        val existente = estado.value.categorias
+            .firstOrNull { it.tipo == TipoCategoria.RECEITA && it.nome.equals(nome, ignoreCase = true) }
+        val id = existente?.id ?: categoriaRepository.salvar(Categoria(nome = nome, tipo = TipoCategoria.RECEITA))
+        return pedido.copy(categoriaId = id, novaCategoriaNome = null)
+    }
+
+    /** Apaga o lançamento (e o estorno que o acompanha) sem deixar rastro no histórico. */
+    fun excluir(id: String) = executar { gestao.excluir(id) }
+
+    /** Apaga todas as parcelas ou repetições de uma mesma compra/lançamento. */
+    fun excluirGrupo(grupoId: String) = executar { gestao.excluirGrupo(grupoId) }
+
+    /** Zera todos os lançamentos. Contas, cartões e categorias continuam cadastrados. */
+    fun excluirTodos() = executar { gestao.excluirTodos() }
 
     /** O estorno leva a data de hoje, ou a data da própria operação quando ela é futura (parcela). */
     fun estornar(operacao: Operacao) = executar {

@@ -46,6 +46,14 @@ class GestaoFinanceiraTest {
             operacoes.forEach { dados[it.id] = it }
             fluxo.value = dados.values.toList()
         }
+        override suspend fun excluir(ids: List<String>) {
+            ids.forEach { dados.remove(it) }
+            fluxo.value = dados.values.toList()
+        }
+        override suspend fun excluirTodas() {
+            dados.clear()
+            fluxo.value = emptyList()
+        }
     }
 
     private fun contador(): () -> String {

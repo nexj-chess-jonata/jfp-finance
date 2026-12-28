@@ -110,7 +110,16 @@ fun JfpNavHost(dependencias: Dependencias) {
                         dependencias.gestaoFinanceira
                     )
                 )
-                MovimentacoesScreen(viewModel = viewModel)
+                MovimentacoesScreen(
+                    viewModel = viewModel,
+                    aoGuardarInvestimento = {
+                        navController.navigate(AreaPrincipal.PATRIMONIO.rota) {
+                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    }
+                )
             }
             composable(AreaPrincipal.PLANEJAMENTO.rota) {
                 val viewModel: PlanejamentoViewModel = viewModel(

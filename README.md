@@ -8,7 +8,7 @@ O documento central do projeto é o Prompt-Mestre v1.0; a arquitetura aprovada e
 
 ## Estado atual
 
-Versão 0.7.0. **O aplicativo ainda não foi compilado nem testado em um celular.**
+Versão 0.8.0. **O aplicativo ainda não foi compilado nem testado em um celular.**
 
 - Testado: as regras financeiras, o assistente, a importação, os relatórios e o backup — 110 testes aprovados.
 - Não testado: todas as telas, o banco de dados, as notificações, o PIN e a biometria, os arquivos (PDF, backup, restauração).
@@ -82,6 +82,17 @@ Lista consolidada. Os detalhes de cada fase estão no histórico de versões aba
 - Testes de interface, de integração com o banco e de segurança (seção 30). Só existem testes de regras.
 
 ## Histórico de versões
+
+### 0.8.0
+- **Excluir lançamentos:** em cada lançamento há "Excluir este lançamento" (leva junto o estorno, se houver) e, para
+  compras parceladas ou repetidas, "Excluir todos os N". Em Movimentações › Balanço há "Apagar todos os
+  lançamentos", que zera os números e mantém contas, cartões e categorias.
+- **Balanço:** nova aba com o que entrou, o que gastou, o dinheiro nas contas, o que tem para pagar nos
+  cartões (até hoje e parcelas futuras) e o saldo. Exemplo: entrou 2000, tem para pagar 700, saldo 1300.
+- **Cartões:** cadastro com banco, bandeira e apelido; lista das compras do mês de cada cartão; "Salvar e lançar outro".
+- **Receitas:** "Fonte da renda" com as opções existentes (Salário, Outras receitas…) e "Nova fonte de renda".
+- Botão "Guardar parte do saldo para investimento" leva ao aporte em Patrimônio.
+- Motor testado (121 testes). As telas só serão compiladas no GitHub.
 
 ### 0.7.0
 - Revisão do código Android em busca de nomes usados sem importação e de dependências entre módulos.

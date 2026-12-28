@@ -23,6 +23,12 @@ interface OperacaoDao {
     // O Room executa a inserção de uma lista dentro de uma única transação: grava tudo ou nada.
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun gravar(operacoes: List<OperacaoEntity>)
+
+    @Query("DELETE FROM operacoes WHERE id IN (:ids)")
+    suspend fun excluir(ids: List<String>)
+
+    @Query("DELETE FROM operacoes")
+    suspend fun excluirTodas()
 }
 
 @Dao

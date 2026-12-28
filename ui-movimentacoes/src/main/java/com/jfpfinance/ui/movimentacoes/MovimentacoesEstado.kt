@@ -9,6 +9,8 @@ import com.jfpfinance.core.model.Pessoa
 import com.jfpfinance.core.model.SituacaoOperacao
 import com.jfpfinance.core.model.TipoCategoria
 import com.jfpfinance.core.model.TipoOperacao
+import com.jfpfinance.engine.Balanco
+import com.jfpfinance.engine.BalancoDoMes
 import com.jfpfinance.engine.Fatura
 import com.jfpfinance.engine.Faturas
 import com.jfpfinance.engine.ResumoDoPeriodo
@@ -26,7 +28,13 @@ data class ResumoCartao(
     val utilizado: Money,
     val disponivel: Money,
     /** Fatura mais antiga ainda não quitada, se houver. */
-    val faturaAPagar: Fatura?
+    val faturaAPagar: Fatura?,
+    /** Compras feitas até hoje que ainda não foram pagas. */
+    val aPagarHoje: Money = Money.ZERO,
+    /** Parcelas de compras já feitas que serão cobradas nos próximos meses. */
+    val parcelasFuturas: Money = Money.ZERO,
+    /** Compras e parcelas do cartão com data no mês escolhido, da mais recente para a mais antiga. */
+    val comprasDoMes: List<Operacao> = emptyList()
 )
 
 data class MovimentacoesUiState(
@@ -41,6 +49,9 @@ data class MovimentacoesUiState(
     val pendentes: List<Operacao> = emptyList(),
     val revertidas: Set<String> = emptySet(),
     val resumoDoMes: ResumoDoPeriodo? = null,
+    val balanco: BalancoDoMes? = null,
+    /** Quantos lançamentos cada grupo (parcelas ou repetições) tem, sem contar estornos. */
+    val tamanhoDosGrupos: Map<String, Int> = emptyMap(),
     val erro: String? = null
 )
 
@@ -55,6 +66,8 @@ fun montarEstado(
 ): MovimentacoesUiState {
     val inicio = mes.atDay(1)
     val fim = mes.atEndOfMonth()
+    val balanco = Balanco.calcular(contas, cartoes, operacoes, hoje, mes)
+    val porCartao = balanco.porCartao.associateBy { it.cartao.id }
     return MovimentacoesUiState(
         carregando = false,
         hoje = hoje,
@@ -67,7 +80,16 @@ fun montarEstado(
                 cartao = cartao,
                 utilizado = Faturas.limiteUtilizado(cartao, operacoes),
                 disponivel = Faturas.limiteDisponivel(cartao, operacoes),
-                faturaAPagar = Faturas.listar(cartao, operacoes).firstOrNull { !it.quitada }
+                faturaAPagar = Faturas.listar(cartao, operacoes).firstOrNull { !it.quitada },
+                aPagarHoje = porCartao[cartao.id]?.aPagarHoje ?: Money.ZERO,
+                parcelasFuturas = porCartao[cartao.id]?.parcelasFuturas ?: Money.ZERO,
+                comprasDoMes = operacoes
+                    .filter {
+                        it.cartaoId == cartao.id && it.tipo == TipoOperacao.COMPRA_CARTAO &&
+                            it.situacao != SituacaoOperacao.CANCELADA &&
+                            !it.data.isBefore(inicio) && !it.data.isAfter(fim)
+                    }
+                    .sortedWith(compareByDescending<Operacao> { it.data }.thenByDescending { it.criadaEm })
             )
         },
         lancamentosDoMes = operacoes
@@ -77,13 +99,18 @@ fun montarEstado(
             .filter { it.situacao == SituacaoOperacao.PREVISTA }
             .sortedBy { it.data },
         revertidas = operacoes.mapNotNull { it.reverteId }.toSet(),
-        resumoDoMes = ResumoFinanceiro.doPeriodo(operacoes, inicio, fim)
+        resumoDoMes = ResumoFinanceiro.doPeriodo(operacoes, inicio, fim),
+        balanco = balanco,
+        tamanhoDosGrupos = operacoes
+            .filter { it.grupoId != null && !it.ehReversao }
+            .groupingBy { it.grupoId!! }
+            .eachCount()
     )
 }
 
 enum class TipoLancamento(val rotulo: String) {
-    DESPESA("Despesa"),
-    RECEITA("Receita"),
+    DESPESA("Despesa (fora do cartão)"),
+    RECEITA("Receita (entrada)"),
     TRANSFERENCIA("Transferência"),
     COMPRA_CARTAO("Compra no cartão")
 }
@@ -102,7 +129,9 @@ data class NovoLancamento(
     val pessoaId: Long? = null,
     val jaAconteceu: Boolean = true,
     /** Parcelas (compra no cartão) ou repetições mensais (receita e despesa). */
-    val vezes: Int = 1
+    val vezes: Int = 1,
+    /** Receita: nome de uma fonte de renda nova, criada junto com o lançamento. */
+    val novaCategoriaNome: String? = null
 )
 
 fun NovoLancamento.paraOperacao(id: String, agora: Long): Operacao = Operacao(

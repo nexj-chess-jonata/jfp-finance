@@ -41,17 +41,25 @@ import com.jfpfinance.core.formatarBR
 import com.jfpfinance.core.rotulo
 import com.jfpfinance.core.model.Operacao
 import com.jfpfinance.core.model.SituacaoOperacao
+import com.jfpfinance.ui.comum.DialogoDeConfirmacao
 
-private val ABAS = listOf("Lançamentos", "Pendentes", "Cartões")
+private val ABAS = listOf("Balanço", "Lançamentos", "Pendentes", "Cartões")
 
 @Composable
-fun MovimentacoesScreen(viewModel: MovimentacoesViewModel, modifier: Modifier = Modifier) {
+fun MovimentacoesScreen(
+    viewModel: MovimentacoesViewModel,
+    modifier: Modifier = Modifier,
+    /** Abre a área Patrimônio, onde o aporte em investimento é registrado por completo. */
+    aoGuardarInvestimento: () -> Unit = {}
+) {
     val estado by viewModel.estado.collectAsStateWithLifecycle()
     var aba by rememberSaveable { mutableIntStateOf(0) }
     var mostrarNovoLancamento by remember { mutableStateOf(false) }
     var mostrarNovoCartao by remember { mutableStateOf(false) }
     var operacaoSelecionada by remember { mutableStateOf<Operacao?>(null) }
     var cartaoParaPagar by remember { mutableStateOf<ResumoCartao?>(null) }
+    var pedidoDeExclusao by remember { mutableStateOf<Pair<Operacao, Boolean>?>(null) }
+    var confirmarApagarTudo by remember { mutableStateOf(false) }
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
@@ -63,7 +71,7 @@ fun MovimentacoesScreen(viewModel: MovimentacoesViewModel, modifier: Modifier = 
             ) {
                 ABAS.forEachIndexed { indice, titulo ->
                     val conteudo: @Composable () -> Unit = {
-                        Text(titulo, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(titulo, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
                     }
                     if (aba == indice) {
                         Button(
@@ -82,17 +90,27 @@ fun MovimentacoesScreen(viewModel: MovimentacoesViewModel, modifier: Modifier = 
             }
 
             when (aba) {
-                0 -> AbaLancamentos(
+                0 -> AbaBalanco(
+                    estado = estado,
+                    aoMesAnterior = viewModel::mesAnterior,
+                    aoProximoMes = viewModel::proximoMes,
+                    aoGuardarInvestimento = aoGuardarInvestimento,
+                    aoApagarTudo = { confirmarApagarTudo = true }
+                )
+                1 -> AbaLancamentos(
                     estado = estado,
                     aoMesAnterior = viewModel::mesAnterior,
                     aoProximoMes = viewModel::proximoMes,
                     aoSelecionar = { operacaoSelecionada = it }
                 )
-                1 -> AbaPendentes(estado = estado, aoSelecionar = { operacaoSelecionada = it })
+                2 -> AbaPendentes(estado = estado, aoSelecionar = { operacaoSelecionada = it })
                 else -> AbaCartoes(
                     estado = estado,
+                    aoMesAnterior = viewModel::mesAnterior,
+                    aoProximoMes = viewModel::proximoMes,
                     aoNovoCartao = { mostrarNovoCartao = true },
-                    aoPagar = { cartaoParaPagar = it }
+                    aoPagar = { cartaoParaPagar = it },
+                    aoSelecionar = { operacaoSelecionada = it }
                 )
             }
         }
@@ -111,9 +129,9 @@ fun MovimentacoesScreen(viewModel: MovimentacoesViewModel, modifier: Modifier = 
         DialogoNovoLancamento(
             estado = estado,
             aoCancelar = { mostrarNovoLancamento = false },
-            aoSalvar = { novo ->
+            aoSalvar = { novo, lancarOutro ->
                 viewModel.lancar(novo)
-                mostrarNovoLancamento = false
+                if (!lancarOutro) mostrarNovoLancamento = false
             }
         )
     }
@@ -156,7 +174,43 @@ fun MovimentacoesScreen(viewModel: MovimentacoesViewModel, modifier: Modifier = 
             aoCancelarPrevista = {
                 viewModel.cancelarPrevista(operacao.id)
                 operacaoSelecionada = null
+            },
+            tamanhoDoGrupo = operacao.grupoId?.let { estado.tamanhoDosGrupos[it] } ?: 1,
+            aoPedirExclusao = { grupoInteiro ->
+                pedidoDeExclusao = operacao to grupoInteiro
+                operacaoSelecionada = null
             }
+        )
+    }
+
+    pedidoDeExclusao?.let { (operacao, grupoInteiro) ->
+        val total = operacao.grupoId?.let { estado.tamanhoDosGrupos[it] } ?: 1
+        DialogoDeConfirmacao(
+            titulo = if (grupoInteiro) "Excluir os $total lançamentos?" else "Excluir este lançamento?",
+            mensagem = (
+                if (grupoInteiro) "Todas as parcelas ou repetições deste lançamento serão apagadas. "
+                else "\"${operacao.descricao.ifBlank { rotuloDoTipo(operacao.tipo) }}\" (${operacao.valor.formatarBRL()}) será apagado. "
+                ) + "Isso não deixa histórico e não pode ser desfeito.",
+            aoConfirmar = {
+                val grupo = operacao.grupoId
+                if (grupoInteiro && grupo != null) viewModel.excluirGrupo(grupo) else viewModel.excluir(operacao.id)
+                pedidoDeExclusao = null
+            },
+            aoCancelar = { pedidoDeExclusao = null }
+        )
+    }
+
+    if (confirmarApagarTudo) {
+        DialogoDeConfirmacao(
+            titulo = "Apagar todos os lançamentos?",
+            mensagem = "Todas as receitas, despesas, compras no cartão, transferências e pagamentos serão apagados " +
+                "e os números voltam a zero. Suas contas, cartões e categorias continuam cadastrados. " +
+                "Isso não pode ser desfeito.",
+            aoConfirmar = {
+                viewModel.excluirTodos()
+                confirmarApagarTudo = false
+            },
+            aoCancelar = { confirmarApagarTudo = false }
         )
     }
 
@@ -181,18 +235,7 @@ private fun AbaLancamentos(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 88.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = aoMesAnterior) { Text("‹ Anterior") }
-                Text(
-                    estado.mes.rotulo(),
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1
-                )
-                TextButton(onClick = aoProximoMes) { Text("Próximo ›") }
-            }
-        }
+        item { NavegadorDeMes(estado, aoMesAnterior, aoProximoMes) }
         estado.resumoDoMes?.let { resumo ->
             item {
                 Card(
@@ -261,8 +304,11 @@ private fun AbaPendentes(estado: MovimentacoesUiState, aoSelecionar: (Operacao) 
 @Composable
 private fun AbaCartoes(
     estado: MovimentacoesUiState,
+    aoMesAnterior: () -> Unit,
+    aoProximoMes: () -> Unit,
     aoNovoCartao: () -> Unit,
-    aoPagar: (ResumoCartao) -> Unit
+    aoPagar: (ResumoCartao) -> Unit,
+    aoSelecionar: (Operacao) -> Unit
 ) {
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 88.dp),
@@ -271,6 +317,7 @@ private fun AbaCartoes(
         item {
             OutlinedButton(onClick = aoNovoCartao) { Text("Novo cartão") }
         }
+        item { NavegadorDeMes(estado, aoMesAnterior, aoProximoMes) }
         if (!estado.carregando && estado.cartoes.isEmpty()) {
             item {
                 Text(
@@ -285,8 +332,10 @@ private fun AbaCartoes(
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(resumo.cartao.nome, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                     LinhaResumo("Limite", resumo.cartao.limite)
-                    LinhaResumo("Em uso (inclui parcelas futuras)", resumo.utilizado)
-                    LinhaResumo("Disponível", resumo.disponivel, destaque = true)
+                    LinhaResumo("Tem para pagar (até hoje)", resumo.aPagarHoje, destaque = true)
+                    LinhaResumo("Parcelas que ainda vão chegar", resumo.parcelasFuturas)
+                    LinhaResumo("Em uso (soma das duas)", resumo.utilizado)
+                    LinhaResumo("Disponível", resumo.disponivel)
                     Text(
                         "Fecha no dia ${resumo.cartao.diaFechamento} · vence no dia ${resumo.cartao.diaVencimento}",
                         style = MaterialTheme.typography.bodySmall,
@@ -310,7 +359,136 @@ private fun AbaCartoes(
                             Text("Pagar fatura")
                         }
                     }
+                    Text(
+                        "Compras de ${estado.mes.rotulo()}",
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
+                    if (resumo.comprasDoMes.isEmpty()) {
+                        Text(
+                            "Nenhuma compra neste mês. Toque em + e escolha \"Compra no cartão\".",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    resumo.comprasDoMes.forEach { compra ->
+                        val parcela = if (compra.parcela != null && compra.totalParcelas != null) {
+                            " · parcela ${compra.parcela}/${compra.totalParcelas}"
+                        } else ""
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { aoSelecionar(compra) }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "${compra.data.formatarBR()} · " +
+                                    compra.descricao.ifBlank { "Compra" } + parcela,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(compra.valor.formatarBRL(), style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NavegadorDeMes(estado: MovimentacoesUiState, aoMesAnterior: () -> Unit, aoProximoMes: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = aoMesAnterior) { Text("‹ Anterior") }
+        Text(
+            estado.mes.rotulo(),
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.weight(1f),
+            maxLines = 1
+        )
+        TextButton(onClick = aoProximoMes) { Text("Próximo ›") }
+    }
+}
+
+/** Visão simples: o que entrou, o que está para pagar e o que sobra. */
+@Composable
+private fun AbaBalanco(
+    estado: MovimentacoesUiState,
+    aoMesAnterior: () -> Unit,
+    aoProximoMes: () -> Unit,
+    aoGuardarInvestimento: () -> Unit,
+    aoApagarTudo: () -> Unit
+) {
+    val balanco = estado.balanco
+    LazyColumn(
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 88.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        item { NavegadorDeMes(estado, aoMesAnterior, aoProximoMes) }
+        if (balanco != null) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("No mês", style = MaterialTheme.typography.titleSmall)
+                        LinhaResumo("Entrou", balanco.entrou)
+                        LinhaResumo("Gastou (conta e cartão)", balanco.gastou)
+                        LinhaResumo("Entrou menos gastou", balanco.resultadoDoMes, destaque = true)
+                    }
+                }
+            }
+            item {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Hoje", style = MaterialTheme.typography.titleSmall)
+                        LinhaResumo("Dinheiro nas contas", balanco.saldoNasContas)
+                        LinhaResumo("Tem para pagar nos cartões", balanco.aPagarNosCartoes)
+                        LinhaResumo("Saldo (contas menos cartões)", balanco.saldoLivre, destaque = true)
+                        LinhaResumo("Parcelas que ainda vão chegar", balanco.parcelasFuturas)
+                        LinhaResumo("Guardado em investimentos", balanco.guardadoEmInvestimentos)
+                        Text(
+                            "O saldo já desconta o que está para pagar nos cartões. Parcelas futuras " +
+                                "não entram nele.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+            if (balanco.porCartao.isNotEmpty()) {
+                item { Text("Por cartão", style = MaterialTheme.typography.titleSmall) }
+                items(balanco.porCartao, key = { it.cartao.id }) { item ->
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(item.cartao.nome, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                            LinhaResumo("Tem para pagar", item.aPagarHoje)
+                            LinhaResumo("Parcelas futuras", item.parcelasFuturas)
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            Button(onClick = aoGuardarInvestimento, modifier = Modifier.fillMaxWidth()) {
+                Text("Guardar parte do saldo para investimento")
+            }
+        }
+        item {
+            Text(
+                "O aporte é feito em Patrimônio › Investimentos › Aportar. Ele sai da conta e passa a " +
+                    "contar como dinheiro guardado, não como gasto.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        item {
+            OutlinedButton(onClick = aoApagarTudo, modifier = Modifier.fillMaxWidth()) {
+                Text("Apagar todos os lançamentos", color = MaterialTheme.colorScheme.error)
             }
         }
     }
@@ -409,7 +587,9 @@ private fun DialogoAcoes(
     aoFechar: () -> Unit,
     aoEstornar: () -> Unit,
     aoConfirmar: () -> Unit,
-    aoCancelarPrevista: () -> Unit
+    aoCancelarPrevista: () -> Unit,
+    tamanhoDoGrupo: Int,
+    aoPedirExclusao: (grupoInteiro: Boolean) -> Unit
 ) {
     val podeEstornar = operacao.situacao == SituacaoOperacao.CONFIRMADA && !operacao.ehReversao && !jaEstornada
 
@@ -435,6 +615,14 @@ private fun DialogoAcoes(
                     }
                     operacao.ehReversao -> Text("Este registro é um estorno.", style = MaterialTheme.typography.bodySmall)
                     jaEstornada -> Text("Este lançamento já foi estornado.", style = MaterialTheme.typography.bodySmall)
+                }
+                TextButton(onClick = { aoPedirExclusao(false) }) {
+                    Text("Excluir este lançamento", color = MaterialTheme.colorScheme.error)
+                }
+                if (operacao.grupoId != null && tamanhoDoGrupo > 1) {
+                    TextButton(onClick = { aoPedirExclusao(true) }) {
+                        Text("Excluir todos os $tamanhoDoGrupo (parcelas ou repetições)", color = MaterialTheme.colorScheme.error)
+                    }
                 }
             }
         },

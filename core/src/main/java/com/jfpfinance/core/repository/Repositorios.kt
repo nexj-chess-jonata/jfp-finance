@@ -18,6 +18,12 @@ interface OperacaoRepository {
 
     /** Grava todas ou nenhuma. Operação com id já existente é substituída. */
     suspend fun gravar(operacoes: List<Operacao>)
+
+    /** Apaga de vez as operações com estes identificadores, todas ou nenhuma. */
+    suspend fun excluir(ids: List<String>)
+
+    /** Apaga todos os lançamentos. Contas, cartões e categorias continuam. */
+    suspend fun excluirTodas()
 }
 
 interface CategoriaRepository {

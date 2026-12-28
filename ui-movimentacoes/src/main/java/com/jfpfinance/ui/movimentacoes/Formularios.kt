@@ -32,7 +32,8 @@ import androidx.compose.ui.unit.dp
 fun DialogoNovoLancamento(
     estado: MovimentacoesUiState,
     aoCancelar: () -> Unit,
-    aoSalvar: (NovoLancamento) -> Unit
+    /** [lancarOutro] = true: o formulário continua aberto para o próximo lançamento. */
+    aoSalvar: (NovoLancamento, lancarOutro: Boolean) -> Unit
 ) {
     var tipo by remember { mutableStateOf(TipoLancamento.DESPESA) }
     var valorTexto by remember { mutableStateOf("") }
@@ -45,6 +46,8 @@ fun DialogoNovoLancamento(
     var pessoaId by remember { mutableStateOf<Long?>(null) }
     var jaAconteceu by remember { mutableStateOf(true) }
     var vezesTexto by remember { mutableStateOf("1") }
+    var criandoFonte by remember { mutableStateOf(false) }
+    var novaFonte by remember { mutableStateOf("") }
 
     val valor = Money.deTexto(valorTexto)?.takeIf { it.isPositivo }
     val data = lerDataBR(dataTexto)
@@ -55,7 +58,8 @@ fun DialogoNovoLancamento(
     val destinoValido = tipo != TipoLancamento.TRANSFERENCIA ||
         (contaDestinoId != null && contaDestinoId != contaId)
     val origemValida = if (tipo == TipoLancamento.COMPRA_CARTAO) cartaoId != null else contaId != null
-    val podeSalvar = valor != null && data != null && vezes != null && origemValida && destinoValido
+    val fonteValida = !(tipo == TipoLancamento.RECEITA && criandoFonte && novaFonte.isBlank())
+    val podeSalvar = valor != null && data != null && vezes != null && origemValida && destinoValido && fonteValida
 
     val aviso = when {
         tipo == TipoLancamento.COMPRA_CARTAO && cartoes.isEmpty() -> "Cadastre um cartão na aba Cartões."
@@ -80,6 +84,7 @@ fun DialogoNovoLancamento(
                     aoSelecionar = {
                         tipo = it
                         categoriaId = null
+                        criandoFonte = false
                     }
                 )
                 CampoValor(valorTexto, { valorTexto = it }, "Valor (R$)", invalido = valorTexto.isNotBlank() && valor == null)
@@ -118,6 +123,34 @@ fun DialogoNovoLancamento(
                         texto = { it.nome },
                         aoSelecionar = { contaDestinoId = it.id }
                     )
+                } else if (tipo == TipoLancamento.RECEITA) {
+                    val fontes: List<com.jfpfinance.core.model.Categoria?> =
+                        categorias + listOf<com.jfpfinance.core.model.Categoria?>(null)
+                    Seletor(
+                        rotulo = "Fonte da renda",
+                        opcoes = fontes,
+                        selecionado = if (criandoFonte) null else categorias.firstOrNull { it.id == categoriaId },
+                        texto = { it?.nome ?: "+ Nova fonte de renda…" },
+                        aoSelecionar = { fonte ->
+                            if (fonte == null) {
+                                criandoFonte = true
+                                categoriaId = null
+                            } else {
+                                criandoFonte = false
+                                categoriaId = fonte.id
+                            }
+                        },
+                        textoVazio = if (criandoFonte) "nova fonte" else "escolher"
+                    )
+                    if (criandoFonte) {
+                        OutlinedTextField(
+                            value = novaFonte,
+                            onValueChange = { novaFonte = it },
+                            label = { Text("Nome da nova fonte (ex.: Aluguel, Freelance)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 } else {
                     Seletor(
                         rotulo = "Categoria",
@@ -168,9 +201,8 @@ fun DialogoNovoLancamento(
             }
         },
         confirmButton = {
-            TextButton(
-                enabled = podeSalvar,
-                onClick = {
+            Row {
+                val salvar: (Boolean) -> Unit = { outro ->
                     if (valor != null && data != null && vezes != null) {
                         aoSalvar(
                             NovoLancamento(
@@ -184,12 +216,21 @@ fun DialogoNovoLancamento(
                                 descricao = descricao,
                                 pessoaId = if (tipo == TipoLancamento.TRANSFERENCIA) null else pessoaId,
                                 jaAconteceu = jaAconteceu,
-                                vezes = vezes
-                            )
+                                vezes = vezes,
+                                novaCategoriaNome = if (tipo == TipoLancamento.RECEITA && criandoFonte) novaFonte else null
+                            ),
+                            outro
                         )
+                        if (outro) {
+                            // Mantém data, cartão/conta e fonte; limpa só o que muda a cada lançamento.
+                            valorTexto = ""
+                            descricao = ""
+                        }
                     }
                 }
-            ) { Text("Salvar") }
+                TextButton(enabled = podeSalvar, onClick = { salvar(true) }) { Text("Salvar e lançar outro") }
+                TextButton(enabled = podeSalvar, onClick = { salvar(false) }) { Text("Salvar") }
+            }
         },
         dismissButton = { TextButton(onClick = aoCancelar) { Text("Cancelar") } }
     )
@@ -210,12 +251,16 @@ private fun LinhaJaAconteceu(marcado: Boolean, aoMudar: (Boolean) -> Unit) {
     }
 }
 
+private val BANDEIRAS = listOf("Visa", "Mastercard", "Elo", "American Express", "Hipercard", "Outra")
+
 @Composable
 fun DialogoNovoCartao(
     aoCancelar: () -> Unit,
     aoSalvar: (nome: String, limite: Money, diaFechamento: Int, diaVencimento: Int) -> Unit
 ) {
-    var nome by remember { mutableStateOf("") }
+    var banco by remember { mutableStateOf("") }
+    var bandeira by remember { mutableStateOf<String?>(null) }
+    var apelido by remember { mutableStateOf("") }
     var limiteTexto by remember { mutableStateOf("") }
     var fechamentoTexto by remember { mutableStateOf("") }
     var vencimentoTexto by remember { mutableStateOf("") }
@@ -223,17 +268,36 @@ fun DialogoNovoCartao(
     val limite = Money.deTexto(limiteTexto)?.takeIf { !it.isNegativo }
     val fechamento = fechamentoTexto.toIntOrNull()?.takeIf { it in 1..31 }
     val vencimento = vencimentoTexto.toIntOrNull()?.takeIf { it in 1..31 }
-    val podeSalvar = nome.isNotBlank() && limite != null && fechamento != null && vencimento != null
+    val podeSalvar = banco.isNotBlank() && limite != null && fechamento != null && vencimento != null
+    val nome = listOf(banco.trim(), bandeira.orEmpty(), apelido.trim()).filter { it.isNotBlank() }.joinToString(" · ")
 
     AlertDialog(
         onDismissRequest = aoCancelar,
         title = { Text("Novo cartão") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 OutlinedTextField(
-                    value = nome,
-                    onValueChange = { nome = it },
-                    label = { Text("Nome do cartão") },
+                    value = banco,
+                    onValueChange = { banco = it },
+                    label = { Text("Banco (ex.: Inter, Nubank)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Seletor(
+                    rotulo = "Bandeira",
+                    opcoes = BANDEIRAS,
+                    selecionado = bandeira,
+                    texto = { it },
+                    aoSelecionar = { bandeira = it },
+                    textoVazio = "escolher"
+                )
+                OutlinedTextField(
+                    value = apelido,
+                    onValueChange = { apelido = it },
+                    label = { Text("Apelido do cartão (opcional)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -246,6 +310,13 @@ fun DialogoNovoCartao(
                     vencimentoTexto, { vencimentoTexto = it }, "Dia de vencimento (1 a 31)",
                     invalido = vencimentoTexto.isNotBlank() && vencimento == null
                 )
+                if (nome.isNotBlank()) {
+                    Text(
+                        "O cartão vai aparecer como: $nome",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 Text(
                     "Compras feitas a partir do dia de fechamento entram na fatura seguinte.",
                     style = MaterialTheme.typography.bodySmall,
